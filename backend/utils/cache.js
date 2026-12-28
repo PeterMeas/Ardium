@@ -45,6 +45,9 @@ class SimpleCache {
    * @param {number} ttlMs - Time to live in milliseconds
    */
   set(key, data, ttlMs = 60 * 1000) {
+    if (typeof ttlMs !== 'number' || !Number.isFinite(ttlMs) || ttlMs <= 0) {
+      throw new Error('ttlMs must be a positive number');
+    }
     // Simple LRU: delete oldest when full
     if (this.map.size >= this.maxEntries) {
       const firstKey = this.map.keys().next().value;
@@ -75,7 +78,7 @@ class SimpleCache {
     const hits = this.hits || 0;
     const misses = this.misses || 0;
     const total = hits + misses;
-    const hitRate = (this.hits / (this.hits + this.misses ));
+    const hitRate = total > 0 ? hits / total : 0;
         return { size: this.map ? this.map.size : 0 , 
                 maxEntries: this.maxEntries, 
                 hits, 

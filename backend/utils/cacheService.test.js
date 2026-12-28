@@ -17,7 +17,7 @@ describe('cacheService', () => {
             const fakeData = { symbol: 'AAPL', data: 'compact' };
             SimpleCache.mock.instances[1].get.mockReturnValue(fakeData);
             const result = cacheService.getCachedStock('AAPL', 'compact');
-            expect(SimpleCache.mock.instances[1].get).toHaveBeenCalledWith('AAPL::compact');
+            expect(SimpleCache.mock.instances[1].get).toHaveBeenCalledWith('aapl::compact');
             expect(result).toEqual(fakeData);
         })
     })
@@ -29,7 +29,7 @@ describe('cacheService', () => {
                 data: 'compact'
             }
             cacheService.setCachedStock('AAPL', 'compact', fakeData, 100 )
-            expect(SimpleCache.mock.instances[1].set).toHaveBeenCalledWith('AAPL::compact', fakeData, 100)
+            expect(SimpleCache.mock.instances[1].set).toHaveBeenCalledWith('aapl::compact', fakeData, 100)
         })  
     })
 

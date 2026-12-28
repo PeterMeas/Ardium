@@ -23,7 +23,7 @@ export default function ChartsPage() {
    * Computes a Simple Moving Average over the close prices.
    * Returns an array of {time, value} points (empty for periods before enough data).
    */
-  const computeSMA = (ohlc, period) => {
+  const computeSMA = (ohlc, period = 20) => {
     const values = [];
     for (let i = 0; i < ohlc.length; i++) {
       if (i >= period - 1) {
@@ -74,6 +74,13 @@ export default function ChartsPage() {
     const values = [];
     if (ohlc.length < period + 1) return values;
 
+    // RSI formula shared by the seed and the Wilder-smoothed values.
+    // A flat series (no gains and no losses) is neutral (50), not overbought (100).
+    const rsiFromAvg = (avgGain, avgLoss) => {
+      if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
+      return 100 - (100 / (1 + avgGain / avgLoss));
+    };
+
     // Compute price changes
     const changes = [];
     for (let i = 1; i < ohlc.length; i++) {
@@ -92,8 +99,7 @@ export default function ChartsPage() {
     avgLoss /= period;
 
     // First RSI value corresponds to ohlc[period]
-    const firstRsi = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
-    values.push({ time: ohlc[period].time, value: firstRsi });
+    values.push({ time: ohlc[period].time, value: rsiFromAvg(avgGain, avgLoss) });
 
     // Wilder's smoothing for subsequent values
     for (let i = period; i < changes.length; i++) {
@@ -102,8 +108,7 @@ export default function ChartsPage() {
       const loss = ch < 0 ? -ch : 0;
       avgGain = (avgGain * (period - 1) + gain) / period;
       avgLoss = (avgLoss * (period - 1) + loss) / period;
-      const rsi = avgLoss === 0 ? 100 : 100 - (100 / (1 + avgGain / avgLoss));
-      values.push({ time: ohlc[i + 1].time, value: rsi });
+      values.push({ time: ohlc[i + 1].time, value: rsiFromAvg(avgGain, avgLoss) });
     }
 
     return values;
@@ -122,7 +127,6 @@ export default function ChartsPage() {
     const slowOffset = slowPeriod - 1; // index in ohlc where slowEMA starts
 
     const macdLine = [];
-    const macdMap = new Map(); // time -> value
 
     // Pair up EMA values by time (index into ohlc)
     // fastEMA[i] corresponds to ohlc[fastOffset + i]
@@ -134,7 +138,6 @@ export default function ChartsPage() {
       if (slowIdx >= 0 && slowIdx < slowEMA.length) {
         const val = fastEMA[i].value - slowEMA[slowIdx].value;
         macdLine.push({ time: fastEMA[i].time, value: val });
-        macdMap.set(fastEMA[i].time, val);
       }
     }
 
@@ -254,9 +257,6 @@ export default function ChartsPage() {
             ticker={ticker}
             setTicker={setTicker}
             onFetch={fetchStock}
-            indicator={selectedIndicator}
-            setIndicator={setSelectedIndicator}
-            indicators={indicators}
           />
           <IndicatorSelector
             selectedIndicator={selectedIndicator}

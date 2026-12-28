@@ -2,6 +2,17 @@ import "./TradingViewChart.css";
 import { createChart, CandlestickSeries, LineSeries, HistogramSeries } from 'lightweight-charts';
 import { useRef, useEffect } from "react";
 
+/**
+ * Normalizes a time value to the same representation used by the candle series.
+ * The candle series converts business-day strings (e.g. "2024-01-05") to UNIX
+ * seconds, so indicator series must use the same encoding or the two will
+ * disagree on the horizontal scale and the line will render at the wrong place.
+ */
+const toSeriesTime = (t) => (typeof t === 'string' ? Math.floor(new Date(t).getTime() / 1000) : t);
+
+const normalizeSeries = (points) =>
+    (points || []).map((p) => ({ time: toSeriesTime(p.time), value: p.value }));
+
 function TradingViewChart({ data, indicatorData, selectedIndicator }) {
     const chartContainerRef = useRef(null);
     const chartRef = useRef(null);
@@ -9,6 +20,31 @@ function TradingViewChart({ data, indicatorData, selectedIndicator }) {
 
     // Track added indicator series for cleanup
     const indicatorSeriesRef = useRef([]);
+
+    // Removes all indicator series and any panes created for them, leaving
+    // only the default price pane (index 0) that holds the candlestick series.
+    const clearIndicators = () => {
+        const chart = chartRef.current;
+        if (!chart) {
+            indicatorSeriesRef.current = [];
+            return;
+        }
+
+        indicatorSeriesRef.current.forEach((series) => {
+            try { chart.removeSeries(series); }
+            catch (err) { console.warn('error removing indicator series', err); }
+        });
+        indicatorSeriesRef.current = [];
+
+        if (typeof chart.panes === 'function') {
+            try {
+                const panes = chart.panes();
+                for (let i = panes.length - 1; i >= 1; i--) {
+                    chart.removePane(i);
+                }
+            } catch (err) { console.warn('error removing indicator panes', err); }
+        }
+    };
 
     // create chart once (mount)
     useEffect(() => {
@@ -39,16 +75,11 @@ function TradingViewChart({ data, indicatorData, selectedIndicator }) {
         }
 
         return () => {
+            clearIndicators();
             try { if (chartRef.current && typeof chartRef.current.remove === 'function') chartRef.current.remove(); }
             catch (err) { console.warn('error removing chart', err); }
             chartRef.current = null;
             candleSeriesRef.current = null;
-            // clean up indicator series
-            indicatorSeriesRef.current.forEach(series => {
-                try { if (series && typeof series.remove === 'function') series.remove(); }
-                catch (err) { console.warn('error removing indicator series', err); }
-            });
-            indicatorSeriesRef.current = [];
         };
     }, []); // mount only
 
@@ -56,12 +87,8 @@ function TradingViewChart({ data, indicatorData, selectedIndicator }) {
     useEffect(() => {
         console.log('TradingViewChart received data prop:', data && data.length, 'selectedIndicator:', selectedIndicator);
 
-        // Clean up any old indicator series before adding new ones
-        indicatorSeriesRef.current.forEach(series => {
-            try { if (series && typeof series.remove === 'function') series.remove(); }
-            catch (err) { console.warn('error removing old indicator series', err); }
-        });
-        indicatorSeriesRef.current = [];
+        // Remove any indicator series/panes from a previous render before rebuilding
+        clearIndicators();
 
         if (!candleSeriesRef.current) {
             console.warn('candleSeriesRef not created yet; cannot setData');
@@ -108,41 +135,64 @@ function TradingViewChart({ data, indicatorData, selectedIndicator }) {
             try { candleSeriesRef.current.setData([]); } catch (e) {}
         }
 
-        // Add indicator series based on selectedIndicator
-        if (selectedIndicator && chartRef.current) {
-            if (selectedIndicator === "SMA" && indicatorData) {
-              const smaSeries = chartRef.current.addSeries(LineSeries, {
-                color: '#ff6b6b',
-                title: 'SMA'
-              });
-              smaSeries.setData(indicatorData);
-              indicatorSeriesRef.current.push(smaSeries);
-            } else if (selectedIndicator === "RSI" && indicatorData) {
-              const rsiSeries = chartRef.current.addSeries(LineSeries, {
-                color: '#4ecdc4',
-                title: 'RSI'
-              });
-              rsiSeries.setData(indicatorData);
-              indicatorSeriesRef.current.push(rsiSeries);
-            } else if (selectedIndicator === "MACD" && indicatorData) {
-              const { macd, signal, histogram } = indicatorData;
-              const macdSeries = chartRef.current.addSeries(LineSeries, {
-                color: '#ffe66d',
-                title: 'MACD'
-              });
-              macdSeries.setData(macd);
-              indicatorSeriesRef.current.push(macdSeries);
-              const signalSeries = chartRef.current.addSeries(LineSeries, {
-                color: '#ff8c42',
-                title: 'Signal'
-              });
-              signalSeries.setData(signal);
-              indicatorSeriesRef.current.push(signalSeries);
-              const histSeries = chartRef.current.addSeries(HistogramSeries, {
-                color: '#45b7d1'
-              });
-              histSeries.setData(histogram);
-              indicatorSeriesRef.current.push(histSeries);
+        // Add indicator series based on selectedIndicator.
+        // SMA shares the price pane (same units as close price). RSI (0-100) and
+        // MACD (small values around zero) get their own panes so their ranges do
+        // not distort the price scale or get squashed behind the candles.
+        if (chartRef.current) {
+            try {
+                if (selectedIndicator === "SMA" && indicatorData) {
+                    const smaSeries = chartRef.current.addSeries(LineSeries, {
+                        color: '#ff6b6b',
+                        title: 'SMA',
+                        priceLineVisible: false,
+                        lastValueVisible: false,
+                    });
+                    smaSeries.setData(normalizeSeries(indicatorData));
+                    indicatorSeriesRef.current.push(smaSeries);
+                } else if (selectedIndicator === "RSI" && indicatorData) {
+                    const pane = chartRef.current.addPane();
+                    const rsiSeries = pane.addSeries(LineSeries, {
+                        color: '#4ecdc4',
+                        title: 'RSI',
+                        priceLineVisible: false,
+                        lastValueVisible: false,
+                    });
+                    rsiSeries.setData(normalizeSeries(indicatorData));
+                    indicatorSeriesRef.current.push(rsiSeries);
+                } else if (selectedIndicator === "MACD" && indicatorData) {
+                    const { macd, signal, histogram } = indicatorData;
+                    const pane = chartRef.current.addPane();
+
+                    const macdSeries = pane.addSeries(LineSeries, {
+                        color: '#ffe66d',
+                        title: 'MACD',
+                        priceLineVisible: false,
+                        lastValueVisible: false,
+                    });
+                    macdSeries.setData(normalizeSeries(macd));
+                    indicatorSeriesRef.current.push(macdSeries);
+
+                    const signalSeries = pane.addSeries(LineSeries, {
+                        color: '#ff8c42',
+                        title: 'Signal',
+                        priceLineVisible: false,
+                        lastValueVisible: false,
+                    });
+                    signalSeries.setData(normalizeSeries(signal));
+                    indicatorSeriesRef.current.push(signalSeries);
+
+                    const histSeries = pane.addSeries(HistogramSeries, {
+                        color: '#45b7d1',
+                        title: 'Histogram',
+                        priceLineVisible: false,
+                        lastValueVisible: false,
+                    });
+                    histSeries.setData(normalizeSeries(histogram));
+                    indicatorSeriesRef.current.push(histSeries);
+                }
+            } catch (err) {
+                console.error('error adding indicator series', err);
             }
         }
     }, [data, indicatorData, selectedIndicator]);

@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { searchTickers } from "../services/api";
 import "./TickerInput.css";
 
-function TickerInput({ ticker, setTicker, onFetch }) {
+function TickerInput({ ticker, setTicker, onFetch, indicator, setIndicator, indicators }) {
   const [suggestions, setSuggestions] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -11,7 +11,7 @@ function TickerInput({ ticker, setTicker, onFetch }) {
       setSuggestions([]);
       return;
     }
-    
+
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
@@ -20,11 +20,11 @@ function TickerInput({ ticker, setTicker, onFetch }) {
         setSuggestions(results.slice(0, 5));
         setShowDropdown(true);
       } catch (err) {
-        if (err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED') {
-          // fetch aborted, silently ignore
-        } else {
-          console.error("Search failed", err);
-        }
+        const cancelled =
+          err?.name === 'CanceledError' ||
+          err?.name === 'AbortError' ||
+          err?.code === 'ERR_CANCELED';
+        if (!cancelled) console.error("Search failed", err);
       }
     }, 400);
 
@@ -46,48 +46,69 @@ function TickerInput({ ticker, setTicker, onFetch }) {
   };
 
   return (
-    <div className="ticker-search-container">
-      <form className="form" onSubmit={handleSubmit}>
-        <div className="search-input-wrapper">
-          <input
-            value={ticker}
-            onChange={(e) => {
-              setTicker(e.target.value.toUpperCase());
-              setShowDropdown(true);
-            }}
-            onFocus={() => {
-              if (suggestions.length > 0) setShowDropdown(true);
-            }}
-            onBlur={() => setTimeout(() => setShowDropdown(false), 200)}
-            placeholder="Enter ticker (AAPL, etc.)"
-            className="input"
-            autoComplete="off"
-          />
-          {showDropdown && suggestions.length > 0 && (
-            <ul className="suggestions-dropdown">
-              {suggestions.map((item, idx) => {
-                const displaySymbol = item['1. symbol'] || item.symbol || item;
-                const displayName = item['2. name'] || item.name || '';
-                return (
-                  <li 
-                    key={idx} 
-                    onClick={() => handleSelect(displaySymbol)}
-                    className="suggestion-item"
-                  >
-                    <strong>{displaySymbol}</strong>
-                    {displayName && <small className="suggestion-name">{displayName}</small>}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
+    <form className="ticker-field" onSubmit={handleSubmit}>
+      <label className="field-label" htmlFor="ticker-input">Symbol</label>
 
-        <button type="submit" className="button">
-          Fetch
-        </button>
-      </form>
-    </div>
+      <div className="search-input-wrapper">
+        <input
+          id="ticker-input"
+          value={ticker}
+          onChange={(e) => {
+            setTicker(e.target.value.toUpperCase());
+            setShowDropdown(true);
+          }}
+          onFocus={() => {
+            if (suggestions.length > 0) setShowDropdown(true);
+          }}
+          onBlur={() => setTimeout(() => setShowDropdown(false), 180)}
+          placeholder="AAPL"
+          className="input"
+          autoComplete="off"
+          spellCheck="false"
+          aria-autocomplete="list"
+          aria-describedby="ticker-hint"
+        />
+
+        {showDropdown && suggestions.length > 0 && (
+          <ul className="suggestions" role="listbox">
+            {suggestions.map((item, idx) => {
+              const symbol = item['1. symbol'] || item.symbol || item;
+              const name = item['2. name'] || item.name || '';
+              return (
+                <li key={idx} role="option" aria-selected="false">
+                  <button type="button" className="suggestion" onMouseDown={() => handleSelect(symbol)}>
+                    <span className="suggestion-symbol">{symbol}</span>
+                    {name && <span className="suggestion-name">{name}</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      <label className="field-label field-label--spaced" htmlFor="ticker-indicator">Study</label>
+
+      <div className="field-row">
+        <select
+          id="ticker-indicator"
+          value={indicator}
+          onChange={(e) => setIndicator(e.target.value)}
+          className="select"
+        >
+          {indicators.map((ind) => (
+            <option key={ind.id ?? ind} value={ind.id ?? ind}>
+              {ind.label ?? ind}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="btn">Plot</button>
+      </div>
+
+      <p className="field-hint" id="ticker-hint">
+        Daily bars. Try AAPL, MSFT, NVDA.
+      </p>
+    </form>
   );
 }
 

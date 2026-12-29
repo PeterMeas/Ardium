@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  # Any PR, any base — stacked PRs target each other, not main, and still
+  # need checks before they can be reviewed.
   pull_request:
-    branches: [main]
   push:
     branches: [main]
 

@@ -1,5 +1,5 @@
 import "./App.css";
-import { BrowserRouter as Router, Routes, Route } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, Link } from "react-router-dom";
 import { useState } from "react";
 import ThemeToggle from "./components/ThemeToggle.jsx";
 import Footer from "./components/Footer.jsx";
@@ -16,15 +16,15 @@ function App() {
   return (
     <Router>
       <main className="App">
-        <header className="app-header">
-          <div className="left-section">
-            <div className="logo-section">
-              <h1 className="app-logo">Ardium</h1>
-              <p className="app-subtitle">Stock Analysis</p>
-            </div>
+        <header className="masthead">
+          <div className="masthead-inner">
+            <Link to="/" className="wordmark">
+              <span className="wordmark-name">Ardium</span>
+              <span className="wordmark-tag">Equity Analysis</span>
+            </Link>
             <Navigation />
+            <ThemeToggle isDark={isDark} setIsDark={setIsDark} />
           </div>
-          <ThemeToggle isDark={isDark} setIsDark={setIsDark} />
         </header>
 
         <Routes>

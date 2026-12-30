@@ -1,203 +1,214 @@
 import "./TradingViewChart.css";
-import { createChart, CandlestickSeries, LineSeries, HistogramSeries } from 'lightweight-charts';
+import {
+  createChart,
+  CandlestickSeries,
+  LineSeries,
+  HistogramSeries,
+} from 'lightweight-charts';
 import { useRef, useEffect } from "react";
 
-/**
- * Normalizes a time value to the same representation used by the candle series.
- * The candle series converts business-day strings (e.g. "2024-01-05") to UNIX
- * seconds, so indicator series must use the same encoding or the two will
- * disagree on the horizontal scale and the line will render at the wrong place.
- */
-const toSeriesTime = (t) => (typeof t === 'string' ? Math.floor(new Date(t).getTime() / 1000) : t);
+const THEMES = {
+  light: {
+    bg: '#FCFBF7', text: '#6E6A61', grid: '#E7E2D7', border: '#DCD6C9',
+    up: '#14684A', down: '#9E3B23',
+    sma: '#3A3730', rsi: '#2F5D8A', macd: '#2F5D8A', signal: '#9E3B23',
+    histUp: '#8FB9A5', histDown: '#D9A392',
+  },
+  dark: {
+    bg: '#1A1916', text: '#A29C90', grid: '#2D2B26', border: '#2D2B26',
+    up: '#57B98B', down: '#D98169',
+    sma: '#D8D3C7', rsi: '#7FA9CE', macd: '#7FA9CE', signal: '#D98169',
+    histUp: '#375F4C', histDown: '#5A3A32',
+  },
+};
 
-const normalizeSeries = (points) =>
-    (points || []).map((p) => ({ time: toSeriesTime(p.time), value: p.value }));
+const toSeconds = (t) =>
+  typeof t === 'string' ? Math.floor(new Date(t).getTime() / 1000) : t;
+
+const normalizeBars = (data) => {
+  if (!Array.isArray(data)) {
+    const ts = data?.['Time Series (Daily)'] || {};
+    return Object.keys(ts)
+      .map((date) => {
+        const d = ts[date];
+        return {
+          time: Math.floor(new Date(date).getTime() / 1000),
+          open: parseFloat(d['1. open']),
+          high: parseFloat(d['2. high']),
+          low: parseFloat(d['3. low']),
+          close: parseFloat(d['4. close']),
+        };
+      })
+      .sort((a, b) => a.time - b.time);
+  }
+  return data
+    .map((d) => ({
+      time: toSeconds(d.time),
+      open: Number(d.open),
+      high: Number(d.high),
+      low: Number(d.low),
+      close: Number(d.close),
+    }))
+    .sort((a, b) => a.time - b.time);
+};
+
+// Indicator points arrive as {time, value}; the candle series works in epoch
+// seconds, so normalise here or the overlay lands at the wrong x position.
+const normalizePoints = (points) =>
+  (points || []).map((p) => ({ time: toSeconds(p.time), value: p.value }));
+
+const chartOptions = (theme) => ({
+  autoSize: true,
+  layout: {
+    background: { color: theme.bg },
+    textColor: theme.text,
+    fontFamily: "'Inter', system-ui, sans-serif",
+    fontSize: 11,
+  },
+  grid: { vertLines: { color: theme.grid }, horzLines: { color: theme.grid } },
+  rightPriceScale: { borderColor: theme.border },
+  timeScale: { borderColor: theme.border },
+  crosshair: {
+    vertLine: { color: theme.text, width: 1, style: 2, labelBackgroundColor: theme.text },
+    horzLine: { color: theme.text, width: 1, style: 2, labelBackgroundColor: theme.text },
+  },
+});
 
 function TradingViewChart({ data, indicatorData, selectedIndicator }) {
-    const chartContainerRef = useRef(null);
-    const chartRef = useRef(null);
-    const candleSeriesRef = useRef(null);
+  const mountRef = useRef(null);
+  const chartRef = useRef(null);
+  const candleRef = useRef(null);
+  const studyRefs = useRef([]);
+  const themeRef = useRef(
+    THEMES[document.body.classList.contains('dark-mode') ? 'dark' : 'light']
+  );
 
-    // Track added indicator series for cleanup
-    const indicatorSeriesRef = useRef([]);
+  const clearStudies = () => {
+    const chart = chartRef.current;
+    if (!chart) {
+      studyRefs.current = [];
+      return;
+    }
+    studyRefs.current.forEach((series) => {
+      try { chart.removeSeries(series); } catch (err) { /* already gone */ }
+    });
+    studyRefs.current = [];
+    if (typeof chart.panes === 'function') {
+      try {
+        const panes = chart.panes();
+        for (let i = panes.length - 1; i >= 1; i--) chart.removePane(i);
+      } catch (err) { /* no panes to remove */ }
+    }
+  };
 
-    // Removes all indicator series and any panes created for them, leaving
-    // only the default price pane (index 0) that holds the candlestick series.
-    const clearIndicators = () => {
-        const chart = chartRef.current;
-        if (!chart) {
-            indicatorSeriesRef.current = [];
-            return;
-        }
+  // Create once; follow the theme toggle afterwards.
+  useEffect(() => {
+    const el = mountRef.current;
+    if (!el || typeof createChart !== 'function') return;
 
-        indicatorSeriesRef.current.forEach((series) => {
-            try { chart.removeSeries(series); }
-            catch (err) { console.warn('error removing indicator series', err); }
-        });
-        indicatorSeriesRef.current = [];
+    const theme = themeRef.current;
+    const chart = createChart(el, chartOptions(theme));
+    chartRef.current = chart;
 
-        if (typeof chart.panes === 'function') {
-            try {
-                const panes = chart.panes();
-                for (let i = panes.length - 1; i >= 1; i--) {
-                    chart.removePane(i);
-                }
-            } catch (err) { console.warn('error removing indicator panes', err); }
-        }
+    candleRef.current = chart.addSeries(CandlestickSeries, {
+      upColor: theme.up,
+      downColor: theme.down,
+      borderVisible: false,
+      wickUpColor: theme.up,
+      wickDownColor: theme.down,
+    });
+
+    const observer = new MutationObserver(() => {
+      const dark = document.body.classList.contains('dark-mode');
+      const next = dark ? THEMES.dark : THEMES.light;
+      themeRef.current = next;
+      chart.applyOptions(chartOptions(next));
+      candleRef.current?.applyOptions({
+        upColor: next.up, downColor: next.down,
+        wickUpColor: next.up, wickDownColor: next.down,
+      });
+    });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+    return () => {
+      observer.disconnect();
+      clearStudies();
+      chart.remove();
+      chartRef.current = null;
+      candleRef.current = null;
+    };
+  }, []);
+
+  // Price series.
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candle = candleRef.current;
+    if (!chart || !candle) return;
+
+    if (!data) {
+      candle.setData([]);
+      clearStudies();
+      return;
+    }
+
+    const bars = normalizeBars(data);
+    candle.setData(bars.map(({ time, open, high, low, close }) => ({ time, open, high, low, close })));
+    chart.timeScale().fitContent();
+  }, [data]);
+
+  // Study series. SMA shares the price pane; RSI and MACD get their own pane so
+  // their scales don't squash the candles.
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !data) return;
+
+    clearStudies();
+    if (!selectedIndicator || selectedIndicator === 'none' || !indicatorData) return;
+
+    const theme = themeRef.current;
+    const lineStyle = {
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false,
     };
 
-    // create chart once (mount)
-    useEffect(() => {
-        if (!chartContainerRef.current) return;
-        if (typeof createChart !== 'function') {
-            console.error('createChart is not a function. Check lightweight-charts installation/import.');
-            return;
-        }
+    try {
+      if (selectedIndicator === 'SMA') {
+        const series = chart.addSeries(LineSeries, { ...lineStyle, color: theme.sma, lineWidth: 1 });
+        series.setData(normalizePoints(indicatorData));
+        studyRefs.current.push(series);
+      } else if (selectedIndicator === 'RSI') {
+        const pane = chart.addPane();
+        const series = pane.addSeries(LineSeries, { ...lineStyle, color: theme.rsi, lineWidth: 1, title: 'RSI 14' });
+        series.setData(normalizePoints(indicatorData));
+        studyRefs.current.push(series);
+      } else if (selectedIndicator === 'MACD' && indicatorData.macd) {
+        const pane = chart.addPane();
 
-        chartRef.current = createChart(chartContainerRef.current, {
-            width: chartContainerRef.current.clientWidth || 800,
-            height: 400,
-            layout: { background: { color: '#ffffff' }, textColor: '#333' },
-        });
+        const macdSeries = pane.addSeries(LineSeries, { ...lineStyle, color: theme.macd, lineWidth: 1, title: 'MACD' });
+        macdSeries.setData(normalizePoints(indicatorData.macd));
+        studyRefs.current.push(macdSeries);
 
-        // v5 API: addSeries(SeriesConstructor, options)
-        try {
-            candleSeriesRef.current = chartRef.current.addSeries(CandlestickSeries, {
-                upColor: '#26a69a',
-                downColor: '#ef5350',
-                borderVisible: false,
-                wickUpColor: '#26a69a',
-                wickDownColor: '#ef5350'
-            });
-            console.log('created candleSeriesRef via addSeries(CandlestickSeries, ...)', !!candleSeriesRef.current);
-        } catch (err) {
-            console.error('failed to create candlestick series via addSeries:', err);
-        }
+        const signalSeries = pane.addSeries(LineSeries, { ...lineStyle, color: theme.signal, lineWidth: 1, title: 'Signal' });
+        signalSeries.setData(normalizePoints(indicatorData.signal));
+        studyRefs.current.push(signalSeries);
 
-        return () => {
-            clearIndicators();
-            try { if (chartRef.current && typeof chartRef.current.remove === 'function') chartRef.current.remove(); }
-            catch (err) { console.warn('error removing chart', err); }
-            chartRef.current = null;
-            candleSeriesRef.current = null;
-        };
-    }, []); // mount only
+        const histSeries = pane.addSeries(HistogramSeries, { ...lineStyle, title: 'Histogram' });
+        histSeries.setData(
+          normalizePoints(indicatorData.histogram).map((p) => ({
+            time: p.time,
+            value: p.value,
+            color: p.value >= 0 ? theme.histUp : theme.histDown,
+          }))
+        );
+        studyRefs.current.push(histSeries);
+      }
+    } catch (err) {
+      console.error('error adding study series', err);
+    }
+  }, [data, indicatorData, selectedIndicator]);
 
-    // update series when data changes and manage indicator series
-    useEffect(() => {
-        console.log('TradingViewChart received data prop:', data && data.length, 'selectedIndicator:', selectedIndicator);
-
-        // Remove any indicator series/panes from a previous render before rebuilding
-        clearIndicators();
-
-        if (!candleSeriesRef.current) {
-            console.warn('candleSeriesRef not created yet; cannot setData');
-            return;
-        }
-
-        if (!data) {
-            try { candleSeriesRef.current.setData([]); } catch (e) {}
-            return;
-        }
-
-        // Convert OHLC data and set candle series
-        let candleData;
-        if (Array.isArray(data)) {
-            candleData = data.map(d => ({
-                time: (typeof d.time === 'string') ? Math.floor(new Date(d.time).getTime() / 1000) : d.time,
-                open: Number(d.open),
-                high: Number(d.high),
-                low: Number(d.low),
-                close: Number(d.close),
-            }));
-        } else if (data['Time Series (Daily)']) {
-            const alphaVantageData = data['Time Series (Daily)'];
-            candleData = Object.keys(alphaVantageData).map(date => {
-                const dp = alphaVantageData[date];
-                return {
-                    time: Math.floor(new Date(date).getTime() / 1000),
-                    open: parseFloat(dp['1. open']),
-                    high: parseFloat(dp['2. high']),
-                    low: parseFloat(dp['3. low']),
-                    close: parseFloat(dp['4. close']),
-                };
-            }).sort((a,b) => a.time - b.time);
-        }
-
-        if (candleData) {
-            try {
-                candleSeriesRef.current.setData(candleData);
-                chartRef.current && chartRef.current.timeScale().fitContent();
-            } catch (err) {
-                console.error('error calling setData on candleSeriesRef', err);
-            }
-        } else {
-            try { candleSeriesRef.current.setData([]); } catch (e) {}
-        }
-
-        // Add indicator series based on selectedIndicator.
-        // SMA shares the price pane (same units as close price). RSI (0-100) and
-        // MACD (small values around zero) get their own panes so their ranges do
-        // not distort the price scale or get squashed behind the candles.
-        if (chartRef.current) {
-            try {
-                if (selectedIndicator === "SMA" && indicatorData) {
-                    const smaSeries = chartRef.current.addSeries(LineSeries, {
-                        color: '#ff6b6b',
-                        title: 'SMA',
-                        priceLineVisible: false,
-                        lastValueVisible: false,
-                    });
-                    smaSeries.setData(normalizeSeries(indicatorData));
-                    indicatorSeriesRef.current.push(smaSeries);
-                } else if (selectedIndicator === "RSI" && indicatorData) {
-                    const pane = chartRef.current.addPane();
-                    const rsiSeries = pane.addSeries(LineSeries, {
-                        color: '#4ecdc4',
-                        title: 'RSI',
-                        priceLineVisible: false,
-                        lastValueVisible: false,
-                    });
-                    rsiSeries.setData(normalizeSeries(indicatorData));
-                    indicatorSeriesRef.current.push(rsiSeries);
-                } else if (selectedIndicator === "MACD" && indicatorData) {
-                    const { macd, signal, histogram } = indicatorData;
-                    const pane = chartRef.current.addPane();
-
-                    const macdSeries = pane.addSeries(LineSeries, {
-                        color: '#ffe66d',
-                        title: 'MACD',
-                        priceLineVisible: false,
-                        lastValueVisible: false,
-                    });
-                    macdSeries.setData(normalizeSeries(macd));
-                    indicatorSeriesRef.current.push(macdSeries);
-
-                    const signalSeries = pane.addSeries(LineSeries, {
-                        color: '#ff8c42',
-                        title: 'Signal',
-                        priceLineVisible: false,
-                        lastValueVisible: false,
-                    });
-                    signalSeries.setData(normalizeSeries(signal));
-                    indicatorSeriesRef.current.push(signalSeries);
-
-                    const histSeries = pane.addSeries(HistogramSeries, {
-                        color: '#45b7d1',
-                        title: 'Histogram',
-                        priceLineVisible: false,
-                        lastValueVisible: false,
-                    });
-                    histSeries.setData(normalizeSeries(histogram));
-                    indicatorSeriesRef.current.push(histSeries);
-                }
-            } catch (err) {
-                console.error('error adding indicator series', err);
-            }
-        }
-    }, [data, indicatorData, selectedIndicator]);
-
-    return <div ref={chartContainerRef} className="chart-container" />;
+  return <div ref={mountRef} className="chart-container" />;
 }
 
 export default TradingViewChart;

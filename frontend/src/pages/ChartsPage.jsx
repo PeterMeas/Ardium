@@ -1,195 +1,36 @@
-import { useState, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import TickerInput from '../components/TickerInput.jsx';
 import TradingViewChart from '../components/TradingViewChart.jsx';
-import IndicatorSelector from '../components/IndicatorSelector.jsx';
 import { fetchStockData } from '../services/api';
+import { SMA, RSI, MACD } from '../utils/indicators.js';
 
-/**
- * The main Charts Page component.
- * Tracks user input, retrieves relevant stock data, and renders the TradingView chart.
- * 
- * @returns {JSX.Element} The charts page layout containing search and charting capabilities.
- */
+const INDICATORS = [
+  { id: 'none', label: 'None' },
+  { id: 'SMA', label: 'SMA · 20' },
+  { id: 'RSI', label: 'RSI · 14' },
+  { id: 'MACD', label: 'MACD · 12/26/9' },
+];
+
+const fmt = (n, digits = 2) =>
+  typeof n === 'number' && Number.isFinite(n)
+    ? n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    : '—';
+
+const toSeconds = (t) =>
+  typeof t === 'string' ? Math.floor(new Date(t).getTime() / 1000) : t;
+
 export default function ChartsPage() {
   const [ticker, setTicker] = useState('');
   const [chartData, setChartData] = useState(null);
-  const [indicatorData, setIndicatorData] = useState(null);
-  const [selectedIndicator, setSelectedIndicator] = useState("none");
   const [loading, setLoading] = useState(false);
   const [fetchError, setFetchError] = useState(null);
-  const indicators = ["none", "SMA", "RSI", "MACD"];
+  const [indicator, setIndicator] = useState('none');
+  const [plottedSymbol, setPlottedSymbol] = useState('');
 
-  /**
-   * Computes a Simple Moving Average over the close prices.
-   * Returns an array of {time, value} points (empty for periods before enough data).
-   */
-  const computeSMA = (ohlc, period = 20) => {
-    const values = [];
-    for (let i = 0; i < ohlc.length; i++) {
-      if (i >= period - 1) {
-        let sum = 0;
-        for (let j = i - period + 1; j <= i; j++) {
-          sum += ohlc[j].close;
-        }
-        values.push({ time: ohlc[i].time, value: sum / period });
-      }
-    }
-    return values;
-  };
-
-  /**
-   * Computes Exponential Moving Average over the close prices.
-   * Returns an array of {time, value} for all points (starting from index 0).
-   */
-  const computeEMA = (ohlc, period) => {
-    const values = [];
-    const k = 2 / (period + 1);
-    let ema = null;
-    for (let i = 0; i < ohlc.length; i++) {
-      if (ema === null) {
-        // First EMA value is just the SMA of the first `period` values
-        if (i < period - 1) {
-          ema = null;
-          continue;
-        }
-        let sum = 0;
-        for (let j = 0; j < period; j++) {
-          sum += ohlc[j].close;
-        }
-        ema = sum / period;
-        values.push({ time: ohlc[i].time, value: ema });
-      } else {
-        ema = ohlc[i].close * k + ema * (1 - k);
-        values.push({ time: ohlc[i].time, value: ema });
-      }
-    }
-    return values;
-  };
-
-  /**
-   * RSI (14-period) calculation.
-   * Returns array of {time, value} for the RSI line.
-   */
-  const computeRSI = (ohlc, period = 14) => {
-    const values = [];
-    if (ohlc.length < period + 1) return values;
-
-    // RSI formula shared by the seed and the Wilder-smoothed values.
-    // A flat series (no gains and no losses) is neutral (50), not overbought (100).
-    const rsiFromAvg = (avgGain, avgLoss) => {
-      if (avgLoss === 0) return avgGain === 0 ? 50 : 100;
-      return 100 - (100 / (1 + avgGain / avgLoss));
-    };
-
-    // Compute price changes
-    const changes = [];
-    for (let i = 1; i < ohlc.length; i++) {
-      changes.push(ohlc[i].close - ohlc[i - 1].close);
-    }
-
-    // Initial average gain/loss for the first `period` changes
-    let avgGain = 0;
-    let avgLoss = 0;
-    for (let i = 0; i < period; i++) {
-      const ch = changes[i];
-      if (ch >= 0) avgGain += ch;
-      else avgLoss += -ch;
-    }
-    avgGain /= period;
-    avgLoss /= period;
-
-    // First RSI value corresponds to ohlc[period]
-    values.push({ time: ohlc[period].time, value: rsiFromAvg(avgGain, avgLoss) });
-
-    // Wilder's smoothing for subsequent values
-    for (let i = period; i < changes.length; i++) {
-      const ch = changes[i];
-      const gain = ch >= 0 ? ch : 0;
-      const loss = ch < 0 ? -ch : 0;
-      avgGain = (avgGain * (period - 1) + gain) / period;
-      avgLoss = (avgLoss * (period - 1) + loss) / period;
-      values.push({ time: ohlc[i + 1].time, value: rsiFromAvg(avgGain, avgLoss) });
-    }
-
-    return values;
-  };
-
-  /**
-   * MACD (12, 26, 9) calculation.
-   * Returns { macd: [{time, value}], signal: [{time, value}], histogram: [{time, value}] }.
-   */
-  const computeMACD = (ohlc, fastPeriod = 12, slowPeriod = 26, signalPeriod = 9) => {
-    const fastEMA = computeEMA(ohlc, fastPeriod);
-    const slowEMA = computeEMA(ohlc, slowPeriod);
-
-    // MACD line: EMA12 - EMA26, aligned to the slowEMA timestamps (index offset)
-    const fastOffset = fastPeriod - 1; // index in ohlc where fastEMA starts
-    const slowOffset = slowPeriod - 1; // index in ohlc where slowEMA starts
-
-    const macdLine = [];
-
-    // Pair up EMA values by time (index into ohlc)
-    // fastEMA[i] corresponds to ohlc[fastOffset + i]
-    // slowEMA[j] corresponds to ohlc[slowOffset + j]
-    // We match by ohlc index (time)
-    for (let i = 0; i < fastEMA.length; i++) {
-      const ohlcIdx = fastOffset + i;
-      const slowIdx = ohlcIdx - slowOffset;
-      if (slowIdx >= 0 && slowIdx < slowEMA.length) {
-        const val = fastEMA[i].value - slowEMA[slowIdx].value;
-        macdLine.push({ time: fastEMA[i].time, value: val });
-      }
-    }
-
-    // Signal line: EMA of MACD line over `signalPeriod`
-    // Use the macdLine values as input to computeEMA-like logic
-    const signalLine = [];
-    const k = 2 / (signalPeriod + 1);
-    let signalEma = null;
-    for (let i = 0; i < macdLine.length; i++) {
-      if (signalEma === null) {
-        if (i < signalPeriod - 1) {
-          signalEma = null;
-          continue;
-        }
-        let sum = 0;
-        for (let j = 0; j < signalPeriod; j++) {
-          sum += macdLine[j].value;
-        }
-        signalEma = sum / signalPeriod;
-        signalLine.push({ time: macdLine[i].time, value: signalEma });
-      } else {
-        signalEma = macdLine[i].value * k + signalEma * (1 - k);
-        signalLine.push({ time: macdLine[i].time, value: signalEma });
-      }
-    }
-
-    // Histogram: MACD - Signal
-    const histogram = [];
-    const signalMap = new Map();
-    for (const s of signalLine) {
-      signalMap.set(s.time, s.value);
-    }
-    for (const m of macdLine) {
-      const sig = signalMap.get(m.time);
-      if (sig !== undefined) {
-        histogram.push({ time: m.time, value: m.value - sig });
-      }
-    }
-
-    return { macd: macdLine, signal: signalLine, histogram: histogram };
-  };
-
-  /**
-   * Validates the currently selected ticker and initiates the API call to fetch stock data.
-   * Updates component state (loading, error, chartData, indicatorData) based on the response.
-   * 
-   * @returns {Promise<void>} Resolves when state has been completely updated after the fetch attempt.
-   */
   const fetchStock = async () => {
     if (!ticker) return;
-    if (ticker.length <= 1 || ticker.length > 5) {
-      setFetchError("Ticker length must be between 2 and 5 characters.");
+    if (ticker.length < 2 || ticker.length > 5) {
+      setFetchError('Enter a ticker between 2 and 5 characters.');
       return;
     }
 
@@ -197,12 +38,10 @@ export default function ChartsPage() {
       setLoading(true);
       setFetchError(null);
       const data = await fetchStockData(ticker);
-      
+
       if (data['Note'] || data['Error Message'] || data['Information']) {
-        const reason = data['Note'] || data['Error Message'] || data['Information'];
-        setFetchError(reason);
-        setChartData([]);
-        setIndicatorData(null);
+        setFetchError(data['Note'] || data['Error Message'] || data['Information']);
+        setChartData(null);
         return;
       }
 
@@ -220,61 +59,162 @@ export default function ChartsPage() {
             close: parseFloat(d['4. close']),
           };
         }).sort((a, b) => a.time.localeCompare(b.time));
+
+        if (!ohlc.length) {
+          setFetchError(`No daily series returned for ${ticker.toUpperCase()}.`);
+          setChartData(null);
+          return;
+        }
         setChartData(ohlc);
       }
-      // indicatorData is recomputed by the useEffect when chartData or selectedIndicator changes
+      setPlottedSymbol(ticker.toUpperCase());
     } catch (err) {
-      console.error("Failed to fetch stock:", err);
-      setFetchError(err.response?.data?.error || err.message || 'Failed to fetch stock data.');
+      console.error('Failed to fetch stock:', err);
+      setFetchError(err?.response?.data?.error || err?.message || 'Failed to fetch stock data.');
+      setChartData(null);
     } finally {
       setLoading(false);
     }
   };
 
-  // Recompute indicator data when selectedIndicator changes (without re-fetching)
-  useEffect(() => {
-    if (!chartData || !Array.isArray(chartData) || chartData.length === 0) {
-      setIndicatorData(null);
-      return;
-    }
+  const bars = useMemo(() => {
+    if (!Array.isArray(chartData)) return null;
+    return chartData
+      .map((d) => ({ time: toSeconds(d.time), close: Number(d.close) }))
+      .sort((a, b) => a.time - b.time);
+  }, [chartData]);
 
-    if (selectedIndicator === "SMA") {
-      setIndicatorData(computeSMA(chartData, 20));
-    } else if (selectedIndicator === "RSI") {
-      setIndicatorData(computeRSI(chartData));
-    } else if (selectedIndicator === "MACD") {
-      setIndicatorData(computeMACD(chartData));
-    } else {
-      setIndicatorData(null);
-    }
-  }, [selectedIndicator, chartData]);
+  const indicatorData = useMemo(() => {
+    if (!bars || indicator === 'none') return null;
+    if (indicator === 'SMA') return SMA(bars, 20);
+    if (indicator === 'RSI') return RSI(bars, 14);
+    if (indicator === 'MACD') return MACD(bars, 12, 26, 9);
+    return null;
+  }, [bars, indicator]);
+
+  const quote = useMemo(() => {
+    if (!Array.isArray(chartData) || chartData.length === 0) return null;
+    const last = chartData[chartData.length - 1];
+    const prev = chartData.length > 1 ? chartData[chartData.length - 2] : null;
+    const delta = prev ? last.close - prev.close : null;
+    const pct = prev && prev.close ? (delta / prev.close) * 100 : null;
+    return { last, delta, pct, dir: delta == null ? 'flat' : delta >= 0 ? 'pos' : 'neg' };
+  }, [chartData]);
+
+  const indicatorLabel = INDICATORS.find((i) => i.id === indicator)?.label;
 
   return (
-    <div className="charts-page-wrapper">
-      <section className="card">
-        <div className="form-group">
+    <div className="page">
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">Equities · Daily series</p>
+          <h1 className="page-title">Charts</h1>
+          <p className="page-lede">
+            Plot a symbol's daily history, then read momentum with a moving average,
+            RSI or MACD underneath.
+          </p>
+        </div>
+      </header>
+
+      <div className="layout">
+        <aside className="panel panel--query" aria-label="Symbol lookup">
+          <p className="panel-label">Query</p>
           <TickerInput
             ticker={ticker}
             setTicker={setTicker}
             onFetch={fetchStock}
+            indicator={indicator}
+            setIndicator={setIndicator}
+            indicators={INDICATORS}
           />
-          <IndicatorSelector
-            selectedIndicator={selectedIndicator}
-            setIndicator={setSelectedIndicator}
-            indicators={indicators}
-          />
-        </div>
-      </section>
+        </aside>
 
-      <section className="chart-wrapper">
-        {loading ? (
-          <p>Loading...</p>
-        ) : fetchError ? (
-          <p className="error-text">{fetchError}</p>
-        ) : (
-          <TradingViewChart data={chartData} indicatorData={indicatorData} selectedIndicator={selectedIndicator} />
-        )}
-      </section>
+        <section className="panel" aria-label="Price chart">
+          <div className="panel-head">
+            <div>
+              <p className="eyebrow" style={{ marginBottom: 2 }}>
+                {plottedSymbol || 'No symbol loaded'}
+              </p>
+              <h2 className="panel-title">
+                {plottedSymbol ? `${plottedSymbol} daily close` : 'Awaiting query'}
+              </h2>
+            </div>
+
+            {quote && (
+              <div className="quote">
+                <div className="quote-price num">{fmt(quote.last.close)}</div>
+                {quote.delta != null && (
+                  <div className={`quote-change ${quote.dir}`}>
+                    <span aria-hidden="true">{quote.dir === 'neg' ? '▼' : '▲'}</span>
+                    <span>{fmt(Math.abs(quote.delta))}</span>
+                    <span>({fmt(Math.abs(quote.pct))}%)</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {quote && (
+            <div className="stat-strip">
+              <div className="stat">
+                <p className="stat-label">Open</p>
+                <p className="stat-value num">{fmt(quote.last.open)}</p>
+              </div>
+              <div className="stat">
+                <p className="stat-label">High</p>
+                <p className="stat-value num">{fmt(quote.last.high)}</p>
+              </div>
+              <div className="stat">
+                <p className="stat-label">Low</p>
+                <p className="stat-value num">{fmt(quote.last.low)}</p>
+              </div>
+              <div className="stat">
+                <p className="stat-label">Study</p>
+                <p className="stat-value num">
+                  {indicator === 'none' ? '—' : indicatorLabel}
+                </p>
+              </div>
+            </div>
+          )}
+
+          <div className="chart-body">
+            {loading ? (
+              <>
+                <div className="skeleton-bar" role="progressbar" aria-label="Loading price data" />
+                <div className="state">
+                  <p className="state-body">Fetching daily series…</p>
+                </div>
+              </>
+            ) : fetchError ? (
+              <div className="state state--error" role="alert">
+                <p className="state-title">Could not load data</p>
+                <p className="state-body">{fetchError}</p>
+              </div>
+            ) : chartData ? (
+              <>
+                <TradingViewChart
+                  data={chartData}
+                  indicatorData={indicatorData}
+                  selectedIndicator={indicator}
+                />
+                {indicator !== 'none' && !indicatorData && (
+                  <p className="field-hint" style={{ paddingTop: 'var(--s2)' }}>
+                    Not enough sessions to compute {indicatorLabel} for this symbol.
+                  </p>
+                )}
+              </>
+            ) : (
+              <div className="state">
+                <p className="state-title">Nothing plotted yet</p>
+                <p className="state-body">
+                  Enter a symbol in the query panel and press Plot to see its daily
+                  candles.
+                </p>
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }

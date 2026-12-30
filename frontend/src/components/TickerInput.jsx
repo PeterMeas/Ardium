@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { searchTickers } from "../services/api";
 import "./TickerInput.css";
 
-function TickerInput({ ticker, setTicker, onFetch, indicator, setIndicator, indicators }) {
+function TickerInput({ ticker, setTicker, onFetch }) {
   const [suggestions, setSuggestions] = useState([]);
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -83,17 +83,6 @@ function TickerInput({ ticker, setTicker, onFetch, indicator, setIndicator, indi
           )}
         </div>
 
-        <select
-          value={indicator}
-          onChange={(e) => setIndicator(e.target.value)}
-          className="select"
-        >
-          {indicators.map((ind) => (
-            <option key={ind} value={ind}>
-              {ind === "none" ? "None" : ind + " (3-day)"}
-            </option>
-          ))}
-        </select>
         <button type="submit" className="button">
           Fetch
         </button>

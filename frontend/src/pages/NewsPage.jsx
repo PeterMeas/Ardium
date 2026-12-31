@@ -14,8 +14,8 @@ export default function NewsPage() {
       <div className="placeholder">
         <p className="placeholder-title">Not built yet</p>
         <p className="placeholder-body">
-          No news provider is wired up. Alpha Vantage's NEWS_SENTIMENT endpoint is the
-          likely source.
+          No news provider is wired up. Yahoo Finance's search endpoint already returns
+          related headlines, so that is the likely source.
         </p>
       </div>
     </div>

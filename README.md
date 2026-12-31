@@ -176,10 +176,10 @@ This is sort of a passion project to me, in which I plan to combine both passion
 ### **Backend**
 
 - **Node.js/Express** - API server
-- **Alpha Vantage API** - Real-time stock data
+- **Yahoo Finance** - Daily OHLCV and symbol search via public JSON endpoints (no API key)
 - **Axios** - HTTP client
 - **Custom caching layer** - In-memory LRU cache with TTL
-- **Jest** - Unit testing framework (9 tests passing)
+- **Jest** - Unit testing framework (33 tests passing)
 - **CORS** - Cross-origin resource sharing
 
 ### **Backend (Future)**

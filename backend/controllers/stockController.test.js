@@ -1,12 +1,9 @@
 const { searchStock, getStockData, getCacheStats } = require('./stockController');
 const cacheService = require('../utils/cacheService');
-const { searchSymbol, getDailyTimeSeries } = require('../services/alphaVantageService');
+const { searchSymbol, getDailyTimeSeries } = require('../services/yahooFinanceService');
 
 jest.mock('../utils/cacheService');
-jest.mock('../services/alphaVantageService');
-jest.mock('../env', () => ({
-  ALPHA_VANTAGE_KEY: 'test-api-key'
-}));
+jest.mock('../services/yahooFinanceService');
 
 describe('stockController', () => {
   let req;
@@ -47,7 +44,7 @@ describe('stockController', () => {
       expect(searchSymbol).not.toHaveBeenCalled();
     });
 
-    it('should return 429 if rate limited by AlphaVantage', async () => {
+    it('should return 429 if rate limited by Yahoo Finance', async () => {
       req.params.symbol = 'AAPL';
       cacheService.getCachedSearch.mockReturnValue(null);
       searchSymbol.mockResolvedValue({ Note: 'Rate limit' });
@@ -94,7 +91,7 @@ describe('stockController', () => {
       expect(getDailyTimeSeries).not.toHaveBeenCalled();
     });
 
-    it('should return 429 if rate limited by AlphaVantage', async () => {
+    it('should return 429 if rate limited by Yahoo Finance', async () => {
       req.params.symbol = 'AAPL';
       cacheService.getCachedStock.mockReturnValue(null);
       getDailyTimeSeries.mockResolvedValue({ Information: 'Rate limit hit' });

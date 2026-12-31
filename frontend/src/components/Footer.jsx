@@ -9,8 +9,8 @@ function Footer() {
             TradingView Lightweight Charts
           </a>
           {' · '}Prices by{' '}
-          <a href="https://www.alphavantage.co/" target="_blank" rel="noopener noreferrer">
-            Alpha Vantage
+          <a href="https://finance.yahoo.com/" target="_blank" rel="noopener noreferrer">
+            Yahoo Finance
           </a>
           {' · '}Delayed data, not investment advice
         </span>

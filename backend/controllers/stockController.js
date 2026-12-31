@@ -1,21 +1,19 @@
 const cacheService = require('../utils/cacheService');
-const { searchSymbol, getDailyTimeSeries } = require('../services/alphaVantageService');
-const { ALPHA_VANTAGE_KEY } = require('../env');
+const { searchSymbol, getDailyTimeSeries } = require('../services/yahooFinanceService');
 
-const isRateLimitMessage = (message) => /rate limit|call frequency/i.test(message || '');
-const isBadRequestMessage = (message) => /invalid|bad request/i.test(message || '');
+const isRateLimitMessage = (message) => /rate limit|call frequency|too many requests/i.test(message || '');
+const isBadRequestMessage = (message) => /invalid|bad request|not found|no time series/i.test(message || '');
 
-const alphaVantageErrorStatus = (message) => {
+const upstreamErrorStatus = (message) => {
   if (isRateLimitMessage(message)) return 429;
   if (isBadRequestMessage(message)) return 400;
   return 502;
 };
 
+const isRateLimitError = (error) => error?.response?.status === 429;
+
 const searchStock = async (req, res) => {
   const symbol = (req.params.symbol || '').trim();
-  if (!ALPHA_VANTAGE_KEY) {
-    return res.status(500).json({ error: 'Missing API key' });
-  }
 
   // Redundant with validateSymbol middleware; kept for direct calls.
   if (!symbol || symbol.length < 1) {
@@ -33,23 +31,22 @@ const searchStock = async (req, res) => {
 
     if (resp.Note || resp['Error Message'] || resp.Information) {
       const message = resp.Note || resp['Error Message'] || resp.Information;
-      return res.status(alphaVantageErrorStatus(message)).json({ error: message });
+      return res.status(upstreamErrorStatus(message)).json({ error: message });
     }
     const ttL = 60 * 1000;
     cacheService.setCachedSearch(key, resp, ttL);
     return res.json(resp);
   } catch (error) {
     console.error('search error:', error?.response?.data || error.message);
+    if (isRateLimitError(error)) {
+      return res.status(429).json({ error: 'Market data rate limit reached — try again shortly' });
+    }
     return res.status(500).json({ error: 'Error fetching stock data' });
   }
 };
 
 const getStockData = async (req, res) => {
   const symbol = req.params.symbol;
-  if (!ALPHA_VANTAGE_KEY) {
-    console.error('ALPHA_VANTAGE_KEY not set in .env');
-    return res.status(500).json({ error: 'Missing API key' });
-  }
 
   try {
     const outputsize = (req.query && req.query.outputsize) || 'compact';
@@ -64,7 +61,7 @@ const getStockData = async (req, res) => {
 
     if (response.Note || response['Error Message'] || response.Information) {
       const message = response.Note || response['Error Message'] || response.Information;
-      return res.status(alphaVantageErrorStatus(message)).json({ error: message });
+      return res.status(upstreamErrorStatus(message)).json({ error: message });
     }
 
     if (!response || !response['Time Series (Daily)']) {
@@ -73,10 +70,13 @@ const getStockData = async (req, res) => {
 
     const ttl = normalizedOutputsize === 'full' ? 24 * 60 * 60 * 1000 : 5 * 60 * 1000;
     cacheService.setCachedStock(symbol, normalizedOutputsize, response, ttl);
-    console.log('alpha response keys:', Object.keys(response || {}));
+    console.log('yahoo response keys:', Object.keys(response || {}));
     return res.json(response);
   } catch (error) {
-    console.error('alpha fetch error:', error?.response?.data || error.message);
+    console.error('yahoo fetch error:', error?.response?.data || error.message);
+    if (isRateLimitError(error)) {
+      return res.status(429).json({ error: 'Market data rate limit reached — try again shortly' });
+    }
     return res.status(500).json({ error: 'Error fetching stock data' });
   }
 };

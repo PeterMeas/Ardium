@@ -6,7 +6,7 @@ const api = axios.create({
 
 /**
  * Fetches historical stock data for the given symbol from the backend API.
- * The backend handles Alpha Vantage interaction, caching, and payload transformation.
+ * The backend handles Yahoo Finance interaction, caching, and payload transformation.
  * 
  * @param {string} symbol - The stock ticker symbol (e.g., 'AAPL', 'IBM').
  * @returns {Promise<Object|Array>} A promise that resolves to the stock data payload.
